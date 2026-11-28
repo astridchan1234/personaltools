@@ -28,3 +28,14 @@ Goal: correct result, fewest tokens.
 
 ## Git
 - Conventional, one-line commit subjects. Commit only when asked.
+
+## Project: Kurokawa apps
+Code lives in `Kurokawa-all-branches.bundle` (Git LFS; `git clone -b <branch> <bundle> <dir>`). Newest work: `work-1126`; released: `main`.
+- `apps/reader` (KurokawaReader), `apps/tools` (Kurokawa Tools): TypeScript in `src/`, tests in `tests/*.cjs`, Rust shell in `desktop-tauri/`, Android/iOS overlays in `native/`.
+- `shared/shell-rs` shared Rust; `repo/` add-on/theme/scene catalogue; `scripts/` preflight + release; `.github/workflows/` CI.
+- Per app (`cd apps/<app>`): `npm run typecheck`, `npm run build`, one test: `node tests/<name>.cjs` (reader takes `en`/`ar`).
+- Whole suite: `node scripts/preflight.mjs <reader|tools>` — once per piece, never per edit. Never run two browser tests at once.
+- CI is cheap by default; `[full]` in the commit message runs everything. Use it only when Rust/Java changed or before a release.
+- Before review or merge read `REVIEW.md` (only rules whose trigger matches the diff); releasing: `docs/RELEASING.md`.
+- Strings go in all five languages (`en ar ja ko zh`). Never commit `package-lock.json` or `ktscene.wasm`.
+- Commit and push a worker's hand-back before heavy verification.
