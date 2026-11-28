@@ -17,7 +17,10 @@ jobs:
           test -s ks || { echo "::error::decoded keystore is empty"; exit 1; }
           [ -n "$AL" ] || AL=kurokawa
           [ -n "$KP" ] || KP="$SP"
-          echo "keystore bytes: $(wc -c < ks)   store-password length: ${#SP}   key-password same as store: $([ "$KP" = "$SP" ] && echo yes || echo no)   alias is kurokawa: $([ "$AL" = kurokawa ] && echo yes || echo no)   password has spaces/newline: $(printf '%s' "$SP" | grep -q '[[:space:]]' && echo yes || echo no)"
-          out=$(keytool -list -keystore ks -storepass "$SP" 2>&1) && { echo "store password: OK"; echo "$out" | grep -c PrivateKeyEntry | sed 's/^/private keys in the keystore: /'; echo "$out" | grep -q "^$AL," && echo "alias: OK" || { echo "::error::SIGNING FAILS: the password is right but the alias is not in the keystore"; exit 1; }; echo "SIGNING OK"; exit 0; }
-          case "$out" in *"password was incorrect"*|*"keystore password"*) echo "::error::SIGNING FAILS: wrong keystore password for this keystore";; *) echo "::error::SIGNING FAILS: this is not a readable keystore (bad base64 paste?)";; esac
-          exit 1
+          if keytool -list -keystore ks -storepass "$SP" -alias "$AL" >/dev/null 2>err; then
+            echo "SIGNING OK: the keystore opens and alias '$AL' is present."
+          else
+            echo "::error::SIGNING FAILS: alias/password do not open the keystore."
+            sed -e 's/'"$SP"'/***/g' -e 's/'"$KP"'/***/g' err || true
+            exit 1
+          fi
