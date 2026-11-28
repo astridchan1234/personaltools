@@ -31,7 +31,7 @@ Goal: correct result, fewest tokens.
 - Conventional, one-line commit subjects. Commit only when asked.
 
 ## Project: Kurokawa apps
-Code lives in `Kurokawa-all-branches.bundle` (Git LFS; `git clone -b <branch> <bundle> <dir>`). Newest work: `work-1126`; released: `main`.
+Code is on this repo's branches: `work-1126` newest work, `work-rehome` release candidate, `main` released (created by the first release merge). `Kurokawa-all-branches.bundle` (Git LFS) is the backup of every old branch.
 - `apps/reader` (KurokawaReader), `apps/tools` (Kurokawa Tools): TypeScript in `src/`, tests in `tests/*.cjs`, Rust shell in `desktop-tauri/`, Android/iOS overlays in `native/`.
 - `shared/shell-rs` shared Rust; `repo/` add-on/theme/scene catalogue; `scripts/` preflight + release; `.github/workflows/` CI.
 - Per app (`cd apps/<app>`): `npm run typecheck`, `npm run build`, one test: `node tests/<name>.cjs` (reader takes `en`/`ar`).
