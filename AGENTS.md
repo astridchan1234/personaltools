@@ -5,7 +5,7 @@ Goal: correct result, fewest tokens.
 ## Models
 - Haiku: search, mapping, running tests, screenshots, small edits.
 - Sonnet: medium work (default) — UI, features, merges, test fixes.
-- Opus: tough work only — hard native/core logic, tricky bugs, final review.
+- Opus (5.5, `claude-opus-5-5`; never an older Opus): tough work only — hard native/core logic, tricky bugs, final review.
 - Start at the cheapest tier that fits; escalate only after it fails.
 - Fable: advice only, when stuck or facing a risky design call. Ask one short, specific question with the relevant file/lines; it does not do the work.
 - One subagent at a time (two only for small, disjoint jobs). Brief with exact files/lines; reports ≤250 words.
