@@ -40,3 +40,11 @@ Code lives in `Kurokawa-all-branches.bundle` (Git LFS; `git clone -b <branch> <b
 - Before review or merge read `REVIEW.md` (only rules whose trigger matches the diff); releasing: `docs/RELEASING.md`.
 - Strings go in all five languages (`en ar ja ko zh`). Never commit `package-lock.json` or `ktscene.wasm`.
 - Commit and push a worker's hand-back before heavy verification.
+
+## Project: MudaFork
+Code lives in `MudaFork-all-branches.bundle` (Git LFS). The bundle is shallow, so `git clone` fails: `git init d && cd d && git fetch <bundle> 'refs/heads/*:refs/heads/*'` (errors, objects still land), then `git checkout <sha>` from `git bundle list-heads`. Released: `main` (6.0.4); 6.1 UI work: `work-mudafork-61`.
+- Android-first fork of MudaRemote (MIT). `mudae_bot.py` + `mudae_core/` Python engine, `android/` Kotlin app, `ui/{shared,pc,android}` dependency-free web UI (6.1), `tests/` pytest.
+- Read `FORK.md` first: fork features stay in their own `mudae_core` modules with thin hooks; no renames or reformatting of upstream files.
+- Tests: `pytest tests/test_<name>.py` (narrowest); UI: `node ui/tools/test.cjs`. Kotlin is only compiled by CI.
+- Tests use fakes only: never contact Discord; never read, echo, log or commit real tokens, ids or keystores.
+- `README.md` is the owner's: do not edit unless asked. Regenerate `version.json` (`python build.py --update-source-manifest`), never hand-edit.
