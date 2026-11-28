@@ -2,6 +2,13 @@
 
 Goal: correct result, fewest tokens.
 
+## Models
+- Haiku: search, mapping, running tests, screenshots, small edits.
+- Sonnet: medium work (default) — UI, features, merges, test fixes.
+- Opus: tough work only — hard native/core logic, tricky bugs, final review.
+- Start at the cheapest tier that fits; escalate only after it fails.
+- One subagent at a time (two only for small, disjoint jobs). Brief with exact files/lines; reports ≤250 words.
+
 ## Read
 - Search (rg/glob) before opening files; open only needed ranges.
 - Don't re-read files already in context or just edited.
