@@ -7,6 +7,7 @@ Goal: correct result, fewest tokens.
 - Sonnet: medium work (default) — UI, features, merges, test fixes.
 - Opus: tough work only — hard native/core logic, tricky bugs, final review.
 - Start at the cheapest tier that fits; escalate only after it fails.
+- Fable: advice only, when stuck or facing a risky design call. Ask one short, specific question with the relevant file/lines; it does not do the work.
 - One subagent at a time (two only for small, disjoint jobs). Brief with exact files/lines; reports ≤250 words.
 
 ## Read
