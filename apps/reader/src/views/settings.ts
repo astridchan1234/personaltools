@@ -339,7 +339,7 @@ export function settingsView(): HTMLElement {
       const every = pickButton(t('autoBackup'), [0, 1, 3, 7].map((n): [string, string] => [String(n), n ? (n === 1 ? t('everyDay') : t('everyDays', { n: localDigits(n) })) : t('autoBackupOff')]), String(b.autoBackupEvery()), (v) => b.setAutoBackupEvery(Number(v)), t('close'));
       const keep = pickButton(t('autoBackupKeep'), [3, 5, 10].map((n): [string, string] => [String(n), localDigits(n)]), String(b.autoBackupKeep()), (v) => b.setAutoBackupKeep(Number(v)), t('close'));
       row.append(h('span', { class: 'label' }, t('autoBackup')), every, h('span', { class: 'label' }, t('autoBackupKeep')), keep, h('span', { class: 'hint' }, t('autoBackupHint')),
-        h('button', { type: 'button', class: 'btn small text', onclick: async () => { await b.makeAutoBackup(); toast(t('autoBackupMade')); } }, icon('download'), t('autoBackupNow')));
+        h('button', { type: 'button', class: 'btn text', onclick: async () => { await b.makeAutoBackup(); toast(t('autoBackupMade')); } }, icon('download'), t('autoBackupNow')));
     });
     return row;
   }

@@ -10,6 +10,33 @@ import { onPhone } from '../platform';
 import type { BackupProgress, BackupTo } from '../backup';
 import type { BackupFile } from '../backupplace';
 
+/* ---------- names inside guillemets ----------
+ * A name (a file's, a folder's, a book's) shown «⁨so⁩» in a sentence of either direction: the brackets and the name kept
+ * together (no line break between them), the name isolated in its own direction — a file name left to right — and
+ * breaking inside itself when it is longer than the line, the brackets staying at its two ends. */
+export function quoted(name: string, dir: 'ltr' | 'auto' = 'auto'): HTMLElement {
+  // (A word joiner each side: no line break between a bracket and the name.)
+  return h('span', { class: 'bk-q' }, '«\u2060', h('bdi', { dir, class: 'bk-qn' }, name), '\u2060»');
+}
+/** A string's {placeholders} filled with elements (or text); the isolate marks the strings carry around them dropped
+ *  (the elements isolate themselves). */
+export function filled(template: string, vars: Record<string, Node | string>): Node[] {
+  return template.replace(/[\u2068\u2069]/g, '').split(/(\{\w+\})/).filter(Boolean).map((part) => {
+    const m = part.match(/^\{(\w+)\}$/); const v = m ? vars[m[1]!] : undefined;
+    return v === undefined ? document.createTextNode(part) : typeof v === 'string' ? document.createTextNode(v) : v;
+  });
+}
+/** «Saved in «folder»: «file» (size)»: the sentence, then the file on a line of its own, written left to right — a
+ *  file name of Latin letters and digits, its brackets and its size in their natural order whatever the interface's
+ *  direction, a long one breaking inside itself. (The template's own text after the name — its size in brackets — is
+ *  given here by the line itself.) */
+function savedLine(template: string, vars: { f?: string; name: string; size: string }): Node[] {
+  const tpl = template.replace(/[\u2068\u2069]/g, '');
+  const head = tpl.slice(0, Math.max(0, tpl.indexOf('«{name}»'))).trim();
+  const lead = filled(head.replace(/«\{f\}»/, '{f}'), vars.f ? { f: quoted(vars.f) } : {});
+  return [h('span', null, ...lead), h('div', { class: 'bk-fileline', dir: 'ltr' }, quoted(vars.name, 'ltr'), ` (${vars.size})`)];
+}
+
 /* ---------- the progress card ---------- */
 const mmss = (s: number): string => { const n = Math.max(0, Math.round(s)); const m = Math.floor(n / 60); return `${localDigits(m)}:${localDigits(String(n % 60).padStart(2, '0'))}`; };
 export function progressLine(p: BackupProgress): string {
@@ -24,7 +51,7 @@ export interface ProgressCard { el: HTMLElement; signal: AbortSignal; update(p: 
 /** A card at the bottom of the screen (not a sheet: what is under it stays in use), with a Cancel. */
 export function progressCard(title: string): ProgressCard {
   const ctl = new AbortController();
-  const bar = h('i'); const line = h('span', { class: 'bk-line' }, '…'); const name = h('span', { class: 'bk-name', dir: 'auto' });
+  const bar = h('i'); const line = h('span', { class: 'bk-line' }, '…'); const name = h('span', { class: 'bk-name' });
   const cancel = h('button', { type: 'button', class: 'btn outlined bk-cancel', onclick: () => { ctl.abort(); cancel.disabled = true; } }, icon('close'), t('bkCancel')) as HTMLButtonElement;
   const el = h('div', { class: 'bk-progress', role: 'status', 'aria-live': 'polite' },
     h('div', { class: 'bk-head' }, h('b', null, title), cancel),
@@ -35,7 +62,7 @@ export function progressCard(title: string): ProgressCard {
     update(p) {
       const pct = p.totalBytes > 0 ? Math.min(100, (p.bytes / p.totalBytes) * 100) : p.total ? (p.done / p.total) * 100 : 0;
       bar.style.width = `${pct.toFixed(1)}%`; el.querySelector('.bk-bar')!.setAttribute('aria-valuenow', String(Math.round(pct)));
-      line.textContent = progressLine(p); name.textContent = p.name ? `«⁨${p.name}⁩»` : '';
+      line.textContent = progressLine(p); name.replaceChildren(...(p.name ? [quoted(p.name)] : []));
     },
     close() { el.remove(); },
   };
@@ -56,7 +83,7 @@ export async function backupRows(restoreBtn: HTMLElement): Promise<{ rows: HTMLE
   const folderRow = h('div', { class: 'field bk-folder' });
   const drawFolder = () => {
     const f = P.backupFolder(); const way = P.backupWay();
-    const value = f ? `«⁨${f.name}⁩»` : P.hasOwnFolder() ? t('bkFolderOwn') : t('bkFolderDownloads');
+    const value: Node = f ? quoted(f.name) : document.createTextNode(P.hasOwnFolder() ? t('bkFolderOwn') : t('bkFolderDownloads'));
     const btns: HTMLElement[] = [];
     if (way) btns.push(h('button', { type: 'button', class: 'btn tonal', onclick: async () => { if (await P.pickBackupFolder()) { drawFolder(); void drawList(); drawActions(); } } }, icon('folder'), f || P.hasOwnFolder() ? t('bkFolderChange') : t('bkFolderChoose')));
     if (way && f) btns.push(h('button', { type: 'button', class: 'btn outlined', onclick: async () => { await P.resetBackupFolder(); drawFolder(); void drawList(); drawActions(); } }, icon('undo'), P.hasOwnFolder() ? t('bkFolderReset') : t('bkFolderResetWeb')));
@@ -77,7 +104,7 @@ export async function backupRows(restoreBtn: HTMLElement): Promise<{ rows: HTMLE
       if (to === 'folder' && !P.folderReady() && P.backupWay() === 'web' && !(await P.pickBackupFolder())) return;
       const w = kind === 'full' ? await B.backupFull(undefined, { to, signal: card?.signal, onDetail: (p) => card?.update(p) }) : await B.backupNotes({ to });
       if (!w) return;
-      if (w.then === 'none') { const msg = w.where ? t('bkSavedIn', { f: w.where, name: w.name, size: formatBytes(w.size) }) : t('bkSaved', { name: w.name, size: formatBytes(w.size) }); status.textContent = msg; }
+      if (w.then === 'none') status.replaceChildren(...savedLine(w.where ? t('bkSavedIn') : t('bkSaved'), { f: w.where || undefined, name: w.name, size: formatBytes(w.size) }));
       else status.textContent = '';
       if (to === 'folder') void drawList();
     } catch (e) {

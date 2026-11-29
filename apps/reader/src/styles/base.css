@@ -2775,10 +2775,19 @@ html.pc .hl-sheet .sheet-actions { padding-inline: 28px; }
 .bk-eq.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .bk-eq .btn { min-width: 0; height: auto; min-height: 44px; padding: 8px 14px; white-space: normal; line-height: 1.25; text-align: center; border-radius: var(--sh-lg); }
 /* (A phone: the three ways one under another, each the full width — three side by side wrap into tall pills.) */
-@media (max-width: 600px) { .bk-eq.n3 { grid-template-columns: 1fr; } .bk-eq.n3 .btn { justify-content: flex-start; } }
+@media (max-width: 600px) { .bk-eq.n3, .bk-folder .bk-eq.n2 { grid-template-columns: 1fr; } .bk-eq.n3 .btn, .bk-folder .bk-eq .btn { justify-content: flex-start; } }
 .bk-eq .btn svg { flex: 0 0 auto; }
 .bk-value { display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--md-on-surface); min-width: 0; }
-.bk-value span { overflow-wrap: anywhere; }
+.bk-value > span { min-width: 0; }
+/* a name in «»: the brackets and the name one unit; a long name breaks inside itself, the brackets at its ends */
+.bk-qn { overflow-wrap: anywhere; unicode-bidi: isolate; }
+.bk-status { overflow-wrap: anywhere; }
+.bk-fileline { text-align: left; }
+html[dir='rtl'] .bk-fileline { text-align: right; }
+/* what to back up: two equal choices, a gap between, the same shape and height, the chosen one filled */
+.bk-kind .segmented { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: stretch; }
+.bk-kind .segmented button, .bk-kind .segmented button:first-child, .bk-kind .segmented button:last-child, .bk-kind .segmented button[aria-pressed='true'] { border-radius: var(--sh-lg); min-height: 48px; height: auto; white-space: normal; line-height: 1.25; padding: 8px 12px; }
+.bk-kind .segmented button[aria-pressed='false'] { box-shadow: inset 0 0 0 1px var(--md-outline-variant); }
 .bk-value svg { width: 20px; height: 20px; flex: 0 0 auto; fill: none; stroke: var(--md-primary); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .bk-status:empty { display: none; }
 .bk-restore { display: flex; }
@@ -2806,3 +2815,5 @@ html.pc .hl-sheet .sheet-actions { padding-inline: 28px; }
 .bk-line { font-size: 13px; color: var(--md-on-surface-variant); font-variant-numeric: tabular-nums; }
 .bk-name { font-size: 12px; color: var(--md-on-surface-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bk-name:empty { display: none; }
+/* (The automatic backups' choices on a computer's one-section page: 40 px, not the compact 38.) */
+html.pc .settings-body.pc-one > .card.bk-card > .field :is(.pick-btn, select) { min-height: 40px; }
