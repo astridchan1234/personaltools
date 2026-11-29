@@ -4,12 +4,13 @@
 // book files, covers and the books' translations (paid for, at times: kept with the books, not in the small file).
 // No backup carries a credential (API keys, tokens, passwords): see scrubSettings.
 import { takeNames } from './booktitles';
-import JSZip from 'jszip';
+import { ZipWriter, openZip, fileSource, crcOff, Cancelled, CHUNK, type ByteSink, type ByteSource } from './backupzip';
+import { folderSink, saveAsSink, shareSink, shareNative, blobSink, folderReady, keepLastAuto, backupSource, type Sink, type Written, type BackupFile } from './backupplace';
 import { db, stampAfter, type Book, type Folder, type TagDef } from './db';
 import { globalSettings, updateSettings, allBookSettings, setBookSettings, type VisualSettings } from './settings';
 import { buttonsMigrated } from './readbuttons';
 import { listFonts, type CustomFont } from './fonts';
-import { shareFile } from './ui/share';
+import { shareFile, downloadBlob } from './ui/share';
 import { importFiles } from './library';
 import { t } from './i18n';
 import { terms as glossTerms, saveTerms, type Term, type Folder as GlossFolder } from './glossary';
@@ -105,42 +106,138 @@ async function manifest(full: boolean): Promise<Manifest> {
   };
   const icon = brandIcon(); if (iconOk(icon)) out.appIcon = icon;
   { const { loadPins } = await import('./pins'); const { pinsForBackup } = await import('./pinedit'); const pins = pinsForBackup(await loadPins(), folders); if (pins) out.libraryPins = pins; }
+  // (Which books have Anki progress or an audiobook place: the keys read once — two lookups a book, each its own
+  // transaction, took longer than the rest of a large library's manifest.)
+  const metaKeys = new Set(await db.metaKeys());
+  const metaOf = (k: string) => (metaKeys.has(k) ? db.getMeta(k) : Promise.resolve(undefined));
   for (const b of books) out.books.push({
     key: keyOf(b), id: b.id, title: b.title, titles: b.titles, origTitle: b.origTitle, origAuthor: b.origAuthor, namesAt: b.namesAt, author: b.author, fileName: b.fileName, size: b.size, format: b.format,
     folderName: folders.find((f) => f.id === b.folderId)?.name, tags: b.tags, tagsAt: b.tagsAt, done: b.done, doneAt: b.doneAt, addedAt: b.addedAt, lastOpenedAt: b.lastOpenedAt,
     progress: b.progress, progressAt: b.progressAt, bookmarks: b.bookmarks, highlights: b.highlights, pins: b.pins, pdfHighlights: b.pdfHighlights, ink: b.ink, prefs: b.prefs, stats: b.stats,
     rating: b.rating, ratingAt: b.ratingAt, review: b.review, reviewAt: b.reviewAt, readToc: b.readToc, readTocAt: b.readTocAt, chapterMarks: b.chapterMarks, chapterMarksAt: b.chapterMarksAt, chapterStars: b.chapterStars, chapters: b.chapters, chaptersAt: b.chaptersAt,
     track: b.track, alDraft: b.alDraft, series: b.series, remote: b.remote, description: b.description, language: b.language,
-    visual: visual[b.id], anki: await db.getMeta(`anki:${b.id}`), audio: await db.getMeta(`audio:${b.id}`),
+    visual: visual[b.id], anki: await metaOf(`anki:${b.id}`), audio: await metaOf(`audio:${b.id}`),
   });
   return scrubManifest(out);
 }
 
-const stamp = () => { const d = new Date(); const p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`; };
+/** Now, for a file's name: «YYYYMMDD-HHMMSS». */
+const stamp = (at = Date.now()) => { const d = new Date(at); const p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
 
-export async function backupNotes(): Promise<void> {
-  const m = await manifest(false);
-  await shareFile(new Blob([JSON.stringify(m, null, 1)], { type: 'application/json' }), `KurokawaReader-backup-${stamp()}.json`, t('backup'));
+/* ---------- how far a backup or a restore has come ---------- */
+export interface BackupProgress {
+  /** Books done, of `total`. */
+  done: number; total: number;
+  /** Bytes of book files done, of `totalBytes` (an estimate: the books' sizes as the library knows them). */
+  bytes: number; totalBytes: number;
+  /** Bytes a second, and the seconds left (-1 while not known). */
+  rate: number; eta: number;
+  name?: string;
+}
+/** Where a backup goes: the backups folder, a place picked now, or the share sheet (what it always did). */
+export type BackupTo = 'folder' | 'saveas' | 'share';
+export interface BackupRun { to?: BackupTo; signal?: AbortSignal; onDetail?: (p: BackupProgress) => void }
+export { Cancelled };
+
+/** The progress counted and told at most ten times a second (and at each book's end). */
+function meter(total: number, totalBytes: number, tell?: (p: BackupProgress) => void, legacy?: (done: number, total: number) => void) {
+  const t0 = performance.now(); let done = 0, bytes = 0, lastAt = 0;
+  const say = (force: boolean, name?: string) => {
+    const now = performance.now(); if (!force && now - lastAt < 100) return; lastAt = now;
+    const s = Math.max(0.001, (now - t0) / 1000); const rate = bytes / s; const left = Math.max(0, totalBytes - bytes);
+    tell?.({ done, total, bytes, totalBytes: Math.max(totalBytes, bytes), rate, eta: rate > 0 && s > 0.05 ? left / rate : -1, name });
+  };
+  return { add(n: number) { bytes += n; say(false); }, step(name?: string) { done++; legacy?.(done, total); say(true, name); }, end() { say(true); } };
 }
 
-export async function backupFull(onProgress?: (done: number, total: number) => void): Promise<void> {
-  const m = await manifest(true);
-  const zip = new JSZip();
-  zip.file('kurokawa-backup.json', JSON.stringify(m, null, 1));
-  const books = await db.allBooks();
-  let i = 0;
-  for (const b of books) {
-    const file = await db.getFile(b.id);
-    if (file) zip.file(`books/${b.id}/${b.fileName}`, file);
-    if (b.cover) zip.file(`books/${b.id}/cover`, b.cover);
-    // (Its translations: made chapter by chapter, by a paid service at times — kept with the book.)
-    const tr = await db.getMeta<Record<string, string>>(`tr:${b.id}`), trs = await db.getMeta<Record<string, string>>(`trs:${b.id}`);
-    if ((tr && Object.keys(tr).length) || (trs && Object.keys(trs).length)) zip.file(`books/${b.id}/translations.json`, JSON.stringify({ tr: tr ?? {}, trs: trs ?? {} }));
-    onProgress?.(++i, books.length);
-  }
-  for (const f of m.fonts) { const blob = await db.getFile(`font:${f.id}`); if (blob) zip.file(`fonts/${f.id}`, blob); }
-  const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
-  await shareFile(blob, `KurokawaReader-full-backup-${stamp()}.zip`, t('backup'));
+/** Text written to a sink a piece at a time (a phone's bridge never carries one huge message), then closed. */
+async function writeText(sink: ByteSink, text: string): Promise<void> {
+  const u = new TextEncoder().encode(text);
+  try { for (let at = 0; at < u.length || at === 0; at += CHUNK) { await sink.write(u.subarray(at, at + CHUNK)); if (!u.length) break; } await sink.close(); }
+  catch (e) { await sink.abort().catch(() => undefined); throw e; }
+}
+
+/** A sink for `to`, or a Blob to download where that way is not here (the web without a folder or a save picker);
+ *  null: the reader cancelled the picker. */
+async function sinkFor(to: BackupTo, name: string, mime: string): Promise<{ sink: Sink; then: 'none' | 'share' | 'shareNative' | 'download' } | null> {
+  if (to === 'folder') { const s = await folderSink(name, mime); return s ? { sink: s, then: 'none' } : { sink: blobSink(name, mime), then: 'download' }; }
+  if (to === 'saveas') { const s = await saveAsSink(name, mime); if (s === null) return null; return s ? { sink: s, then: 'none' } : { sink: blobSink(name, mime), then: 'download' }; }
+  const s = shareSink(name, mime); return { sink: s, then: s.native ? 'shareNative' : 'share' };
+}
+async function deliver(to: BackupTo, name: string, mime: string, write: (sink: Sink) => Promise<void>): Promise<(Written & { then: string }) | null> {
+  const got = await sinkFor(to, name, mime); if (!got) return null;
+  await write(got.sink);
+  const w = got.sink.done();
+  if (got.then === 'shareNative') await shareNative(w, t('backup'));
+  else if (got.then === 'share') await shareFile(w.blob!, name, t('backup'));
+  else if (got.then === 'download') downloadBlob(w.blob!, name);
+  return { ...w, then: got.then };
+}
+
+export async function backupNotes(run: BackupRun = {}): Promise<(Written & { then: string }) | null> {
+  const m = await manifest(false);
+  return deliver(run.to ?? 'share', `KurokawaReader-backup-${stamp()}.json`, 'application/json', (sink) => writeText(sink, JSON.stringify(m, null, 1)));
+}
+
+/** A full backup written to `sink` as a stream: the manifest, then each book (its file, cover, translations), the fonts.
+ *  A book the shell keeps as a file (linked) is copied by the shell itself where the sink can; the others are read a
+ *  few megabytes at a time, the next books' files looked up while one is written. Stopped or failed: the sink aborted. */
+export async function writeFullBackup(sink: ByteSink, o: { signal?: AbortSignal; onDetail?: (p: BackupProgress) => void; onProgress?: (done: number, total: number) => void; background?: boolean } = {}): Promise<{ size: number; maxHeld: number }> {
+  const zip = new ZipWriter(sink, o.signal);
+  try {
+    const m = await manifest(true);
+    const books = await db.allBooks();
+    const fonts = m.fonts; const metaKeys = new Set(await db.metaKeys());
+    const total = books.reduce((a, b) => a + (b.size || 0) + (b.cover?.size ?? 0), 0);
+    const pace = meter(books.length, total, o.onDetail, o.onProgress); zip.onBytes = (n) => pace.add(n);
+    await zip.addText('kurokawa-backup.json', JSON.stringify(m, null, 1));
+    // (The next books read while one is written — a small pool, held to a few megabytes: a book kept by the app no
+    // larger than a piece is read whole ahead, a larger one a piece at a time when its turn comes; a linked book is
+    // never read ahead: the shell copies it, or it is read in its turn.)
+    type Ahead = { file: Promise<Blob | undefined>; bytes?: Promise<{ crc: number; bytes: Uint8Array } | undefined>; size: number };
+    const ahead = new Map<number, Ahead>(); const BUDGET = CHUNK * 3; let next = 0; let held = 0;
+    const fill = (from: number) => {
+      if (next < from) next = from;
+      while (next < books.length && next < from + 16) {
+        const b = books[next]!; if (b.source) { next++; continue; }
+        const small = (b.size || 0) <= CHUNK;
+        if (small && held + (b.size || 0) > BUDGET && ahead.size) break;
+        const file = db.getFile(b.id); const size = small ? b.size || 0 : 0; held += size;
+        ahead.set(next, { file, size, bytes: small ? file.then(async (f) => (f && f.size <= CHUNK ? crcOff(new Uint8Array(await f.arrayBuffer())) : undefined)) : undefined });
+        next++;
+      }
+    };
+    for (let i = 0; i < books.length; i++) {
+      const b = books[i]!;
+      fill(i);
+      const path = `books/${b.id}/${b.fileName}`;
+      const native = b.source ? await zip.addNative(path, b.source) : false;
+      if (!native) {
+        const a = ahead.get(i); const file = await (a?.file ?? db.getFile(b.id));
+        const whole = a?.bytes ? await a.bytes : undefined;
+        zip.holding(held);
+        if (file) await zip.addBlob(path, file, whole?.bytes, whole?.crc);
+        if (a) held -= a.size;
+      }
+      ahead.delete(i);
+      if (b.cover) await zip.addBlob(`books/${b.id}/cover`, b.cover);
+      // (Its translations: made chapter by chapter, by a paid service at times — kept with the book.)
+      const tr = metaKeys.has(`tr:${b.id}`) ? await db.getMeta<Record<string, string>>(`tr:${b.id}`) : undefined, trs = metaKeys.has(`trs:${b.id}`) ? await db.getMeta<Record<string, string>>(`trs:${b.id}`) : undefined;
+      if ((tr && Object.keys(tr).length) || (trs && Object.keys(trs).length)) await zip.addText(`books/${b.id}/translations.json`, JSON.stringify({ tr: tr ?? {}, trs: trs ?? {} }));
+      pace.step(b.title);
+      if (o.background) await whenStill();
+    }
+    for (const f of fonts) { const blob = await db.getFile(`font:${f.id}`); if (blob) await zip.addBlob(`fonts/${f.id}`, blob); }
+    const size = await zip.finish();
+    pace.end();
+    return { size, maxHeld: zip.maxHeld };
+  } catch (e) { await sink.abort().catch(() => undefined); throw e; }
+}
+
+/** A full backup (ZIP): to the backups folder, a place picked now, or the share sheet (the default). null: cancelled
+ *  at the picker. Stopped through `run.signal`: rejects with Cancelled, and no part of the file is left. */
+export async function backupFull(onProgress?: (done: number, total: number) => void, run: BackupRun = {}): Promise<(Written & { then: string }) | null> {
+  return deliver(run.to ?? 'share', `KurokawaReader-full-backup-${stamp()}.zip`, 'application/zip', (sink) => writeFullBackup(sink, { signal: run.signal, onDetail: run.onDetail, onProgress }).then(() => undefined));
 }
 
 /* ---------- automatic backups (Mihon's): the notes backup made every few days, the last few kept ---------- */
@@ -150,6 +247,27 @@ export function autoBackupEvery(): number { try { return Number(localStorage.get
 export function setAutoBackupEvery(days: number): void { try { localStorage.setItem('kr.autoBackup.days', String(days)); } catch { /* private mode */ } }
 export function autoBackupKeep(): number { try { return Math.min(20, Math.max(1, Number(localStorage.getItem('kr.autoBackup.keep') ?? '5') || 5)); } catch { return 5; } }
 export function setAutoBackupKeep(n: number): void { try { localStorage.setItem('kr.autoBackup.keep', String(n)); } catch { /* private mode */ } }
+const flag = (k: string, d: boolean): boolean => { try { const v = localStorage.getItem(k); return v === null ? d : v === '1'; } catch { return d; } };
+const setFlag = (k: string, v: boolean): void => { try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* private mode */ } };
+/** Each automatic backup also written to the backups folder as a file (the last `keep` kept there). */
+export const autoBackupToFolder = (): boolean => flag('kr.autoBackup.toFolder', false);
+export const setAutoBackupToFolder = (v: boolean): void => setFlag('kr.autoBackup.toFolder', v);
+/** The automatic ones written to the folder are full backups (the books in them) — off: the notes only. */
+export const autoBackupFull = (): boolean => flag('kr.autoBackup.full', false);
+export const setAutoBackupFull = (v: boolean): void => setFlag('kr.autoBackup.full', v);
+/** The file in the folder for an automatic backup (made with it; a failure there leaves the one kept in the app). */
+async function autoToFolder(m: Manifest, text: string, background: boolean): Promise<Written | null> {
+  if (!autoBackupToFolder() || !folderReady()) return null;
+  try {
+    const full = autoBackupFull();
+    const name = `KurokawaReader-auto-${full ? 'full-' : ''}${stamp(m.createdAt)}.${full ? 'zip' : 'json'}`;
+    // (Made by itself: no leave asked of the reader — a web folder whose leave has lapsed is passed by.)
+    const sink = await folderSink(name, full ? 'application/zip' : 'application/json', { ask: !background }); if (!sink) return null;
+    if (full) await writeFullBackup(sink, { background }); else await writeText(sink, text);
+    await keepLastAuto(autoBackupKeep());
+    return sink.done();
+  } catch (e) { console.warn('[kurokawa] the automatic backup could not be written to the folder', e); return null; }
+}
 export async function autoBackups(): Promise<AutoBackup[]> { return ((await db.getMeta<AutoBackup[]>(AUTO_INDEX)) ?? []).sort((a, b) => b.at - a.at); }
 /** One made now, the oldest beyond the number kept let go. `background` (made by itself, not asked for): its big
  *  steps — the library read, the backup written — each wait for the reader to be still (src/still.ts). */
@@ -165,6 +283,7 @@ export async function makeAutoBackup(o: { background?: boolean } = {}): Promise<
   let drop: AutoBackup[] = [];
   await db.updateMeta<AutoBackup[]>(AUTO_INDEX, (cur) => { const list = [e, ...(cur ?? []).filter((x) => x.key !== e.key)].sort((a, b) => b.at - a.at); drop = list.slice(autoBackupKeep()); return list.slice(0, autoBackupKeep()); });
   for (const x of drop) await db.deleteMeta(x.key).catch(() => undefined);
+  await autoToFolder(m, text, !!o.background);
   return e;
 }
 /** Once after the update: the automatic backups kept on the device rewritten without the keys earlier versions
@@ -203,7 +322,12 @@ export interface RestoreParts { settings?: boolean; reading?: boolean; books?: b
 /** A full backup's other files, by their path in its ZIP (`books/<id>/<fileName>`, `books/<id>/cover`,
  *  `books/<id>/translations.json`, `fonts/<id>`): a ZIP's entries, or a hand-over folder's files (src/handover.ts).
  *  null: a notes backup, which has none. */
-export type BackupParts = { blob(path: string): Promise<Blob | undefined>; text(path: string): Promise<string | undefined> } | null;
+export type BackupParts = { blob(path: string): Promise<Blob | undefined>; text(path: string): Promise<string | undefined>;
+  /** Whether the entry's bytes are whole (its CRC-32: a ZIP's); absent: taken as whole. */
+  check?(path: string, onBytes?: (n: number) => void, signal?: AbortSignal): Promise<boolean> } | null;
+/** How a restore is followed and stopped: stopped, the books it had added are taken away again, and nothing else
+ *  (settings, notes) has been touched yet — the books come first. */
+export interface RestoreRun { signal?: AbortSignal; onDetail?: (p: BackupProgress) => void }
 
 /* ---------- the format's versions ----------
  * Version 1 (≤ 0.5x): settings with the custom services in them; version 2: the fields marked so above. Every
@@ -219,22 +343,65 @@ export function readManifest(text: string): Manifest {
   return m;
 }
 
-/** Restores a backup file (JSON or ZIP). Returns how many books/notes were applied. */
-export async function restoreBackup(file: File, onProgress?: (msg: string) => void, parts: RestoreParts = {}): Promise<number> {
-  let m: Manifest; let zip: JSZip | null = null;
-  if (/\.zip$/i.test(file.name) || file.type.includes('zip')) {
-    zip = await JSZip.loadAsync(file);
-    const entry = zip.file('kurokawa-backup.json');
-    if (!entry) throw new Error('manifest missing');
-    m = readManifest(await entry.async('string'));
-  } else m = readManifest(await file.text());
-  const z = zip;
-  return restoreManifest(m, z ? { blob: async (p) => z.file(p)?.async('blob'), text: async (p) => z.file(p)?.async('string') } : null, onProgress, parts);
+/** Restores a backup file (JSON or ZIP). Returns how many books/notes were applied. A ZIP is read where it lies (its
+ *  directory, then each book: a slice of the file), never loaded whole. */
+export async function restoreBackup(file: File, onProgress?: (msg: string) => void, parts: RestoreParts = {}, run: RestoreRun = {}): Promise<number> {
+  if (/\.zip$/i.test(file.name) || file.type.includes('zip')) return restoreZip(fileSource(file), onProgress, parts, run);
+  return restoreManifest(readManifest(await file.text()), null, onProgress, parts, run);
+}
+/** A backup found in the backups folder, restored (read from where it lies). */
+export async function restoreFromFolder(b: BackupFile, onProgress?: (msg: string) => void, parts: RestoreParts = {}, run: RestoreRun = {}): Promise<number> {
+  const src = await backupSource(b);
+  if (b.kind === 'full') return restoreZip(src, onProgress, parts, run);
+  return restoreManifest(readManifest(new TextDecoder().decode(await src.read(0, src.size))), null, onProgress, parts, run);
+}
+async function restoreZip(src: ByteSource, onProgress: ((msg: string) => void) | undefined, parts: RestoreParts, run: RestoreRun): Promise<number> {
+  const z = await openZip(src);
+  const man = await z.text('kurokawa-backup.json'); if (man === undefined) throw new Error('manifest missing');
+  return restoreManifest(readManifest(man), { blob: (p) => z.blob(p), text: (p) => z.text(p), check: (p, on, sig) => z.check(p, on, sig) }, onProgress, parts, run);
 }
 
 /** A backup's manifest restored, its files (a full backup's) read from `zip` (see BackupParts). */
-export async function restoreManifest(m: Manifest, zip: BackupParts, onProgress?: (msg: string) => void, parts: RestoreParts = {}): Promise<number> {
+export async function restoreManifest(m: Manifest, zip: BackupParts, onProgress?: (msg: string) => void, parts: RestoreParts = {}, run: RestoreRun = {}): Promise<number> {
   const want = { settings: parts.settings !== false, reading: parts.reading !== false, books: parts.books !== false, fonts: parts.fonts !== false };
+
+  // The books first (a full backup's, those this device lacks): each read where it lies, its bytes checked, written
+  // to the library a few at a time. Stopped: the ones added taken away again — nothing else has been touched yet.
+  const existing = await db.allBooks();
+  const byKey = new Map(existing.map((b) => [keyOf(b), b]));
+  // (A book from an online source by where it came from: a web novel's file grows with every chapter, so its
+  // size — in the key — is not what it was when the backup was made.)
+  const remoteKey = (r?: Book['remote']) => (r?.source && r.id ? `${r.source}\u0000${r.id}` : '');
+  const byRemote = new Map(existing.filter((b) => remoteKey(b.remote)).map((b) => [remoteKey(b.remote), b]));
+  const found = (rec: BookRecord) => byRemote.get(remoteKey(rec.remote)) ?? byKey.get(rec.key);
+  const added = new Map<BookRecord, Book>();
+  if (zip && want.books) {
+    const todo = m.books.filter((rec) => !found(rec));
+    const pace = meter(todo.length, todo.reduce((a, r) => a + (r.size || 0), 0), run.onDetail);
+    const queue = [...todo]; const made: string[] = [];
+    const one = async (rec: BookRecord) => {
+      if (run.signal?.aborted) throw new Cancelled();
+      const path = `books/${rec.id}/${rec.fileName}`;
+      const blob = await zip.blob(path); if (!blob) { pace.step(rec.title); return; }
+      // (A book whose bytes do not match the archive's CRC is not added: a damaged copy would pass for the book.)
+      if (zip.check && !(await zip.check(path, (n) => pace.add(n), run.signal))) { console.warn('[kurokawa] a damaged book in the backup was passed by', rec.fileName); pace.step(rec.title); return; }
+      if (!zip.check) pace.add(blob.size);
+      if (run.signal?.aborted) throw new Cancelled();
+      const [book] = await importFiles([new File([blob], rec.fileName)]);
+      if (book) {
+        made.push(book.id); added.set(rec, book);
+        const cover = await zip.blob(`books/${rec.id}/cover`); if (cover) await db.updateBook(book.id, (b) => { b.cover = cover; });
+      }
+      onProgress?.(rec.title); pace.step(rec.title);
+    };
+    try { await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => { while (queue.length) await one(queue.shift()!); })); }
+    catch (e) {
+      queue.length = 0;
+      for (const id of made) await db.deleteBook(id).catch(() => undefined);
+      throw e;
+    }
+    pace.end();
+  }
 
   // settings (the backup's; the device's own credentials kept)
   if (want.settings) {
@@ -265,25 +432,12 @@ export async function restoreManifest(m: Manifest, zip: BackupParts, onProgress?
     await db.setMeta('fonts', merged);
   }
 
-  // books
-  const existing = await db.allBooks();
-  const byKey = new Map(existing.map((b) => [keyOf(b), b]));
-  // (A book from an online source by where it came from: a web novel's file grows with every chapter, so its
-  // size — in the key — is not what it was when the backup was made.)
-  const remoteKey = (r?: Book['remote']) => (r?.source && r.id ? `${r.source}\u0000${r.id}` : '');
-  const byRemote = new Map(existing.filter((b) => remoteKey(b.remote)).map((b) => [remoteKey(b.remote), b]));
+  // the books' notes, places and the rest
   const idMap = new Map<string, string>();   // the backup's book id → this device's
   let applied = 0;
   for (const rec of m.books) {
     onProgress?.(rec.title);
-    let book = byRemote.get(remoteKey(rec.remote)) ?? byKey.get(rec.key);
-    if (!book && zip && want.books) {
-      const blob = await zip.blob(`books/${rec.id}/${rec.fileName}`);
-      if (blob) {
-        const [added] = await importFiles([new File([blob], rec.fileName)]);
-        if (added) { book = added; const cover = await zip.blob(`books/${rec.id}/cover`); if (cover) await db.updateBook(added.id, (b) => { b.cover = cover; }); }
-      }
-    }
+    const book = added.get(rec) ?? found(rec);
     if (!book) continue;
     if (rec.id) idMap.set(rec.id, book.id);
     if (!want.reading) { applied++; continue; }

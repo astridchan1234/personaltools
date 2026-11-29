@@ -16,9 +16,9 @@
   // (Looked up at each call: Tauri's own scripts may run after this one.)
   function invoker() {
     var t = window.__TAURI__;
-    if (t && t.core && typeof t.core.invoke === 'function') return function (c, a) { return t.core.invoke(c, a); };
+    if (t && t.core && typeof t.core.invoke === 'function') return function (c, a, o) { return o ? t.core.invoke(c, a, o) : t.core.invoke(c, a); };
     var i = window.__TAURI_INTERNALS__;
-    if (i && typeof i.invoke === 'function') return function (c, a) { return i.invoke(c, a); };
+    if (i && typeof i.invoke === 'function') return function (c, a, o) { return o ? i.invoke(c, a, o) : i.invoke(c, a); };
     return null;
   }
   // (A command's error comes back as a string: made an Error, as ipcRenderer.invoke's rejections are.)
@@ -27,6 +27,12 @@
     var inv = invoker();
     if (!inv) return Promise.reject(new Error('Tauri IPC is not available'));
     try { return Promise.resolve(inv(cmd, args || {})).catch(function (e) { throw asError(e); }); } catch (e) { return Promise.reject(asError(e)); }
+  }
+  // Raw bytes as a command's whole body (Tauri 2's binary IPC: no base64, no JSON), what else it needs in headers.
+  function callRaw(cmd, bytes, headers) {
+    var inv = invoker();
+    if (!inv) return Promise.reject(new Error('Tauri IPC is not available'));
+    try { return Promise.resolve(inv(cmd, bytes, { headers: headers || {} })).catch(function (e) { throw asError(e); }); } catch (e) { return Promise.reject(asError(e)); }
   }
   // (The file's bytes as the page wants them, an ArrayBuffer — whatever form the IPC handed them in.)
   function toArrayBuffer(r) {
@@ -266,6 +272,7 @@
     readTextFile: function (p) { return call('kr_folder_read', { p: str(p) }); },
     writeTextFile: function (p, text) { return call('kr_folder_write', { p: str(p), text: str(text) }); },
     writeBinary: function (p, b64, append) { return call('kr_write_binary', { p: str(p), b64: str(b64), append: !!append }); },
+
     scanDevice: function (exts) { return call('kr_scan_device', { exts: (Array.isArray(exts) ? exts : []).map(str) }); },
 
     /* opened from outside (stage R2): main.cjs's kr:open-file (+ kr:ready) and kr:open-url */
@@ -450,6 +457,24 @@
     // another is; nothing to write where the same bytes are there); { op: 'part', dir, rel, b64, first, last }; { op: 'undo',
     // dir, rels, dirs } (what a failed save made, taken away); { op: 'open', p } (a folder shown). src-tauri/src/savefiles.rs.
     saveFiles: function (o) { return call('kr_save_files', { o: obj(o) }); },
+    /* backups as a stream (src-tauri/src/backupfiles.rs; the page's src/backupplace.ts): backupOpen({ dir? | own? |
+       path?, name }) → id; backupWrite(id, Uint8Array) — the bytes raw; backupCopy(id, head, path) — a linked book
+       copied by the shell after its entry's header → { copied, size, crc }; backupClose(id) → { path, name, size };
+       backupAbort(id); backupList({ dir? | own? }) → [{ path, name, size, modified }]; backupDelete(path);
+       backupRead(path, offset, length) → ArrayBuffer; backupSavePick(name) → path | null; backupOwnDir() → path. */
+    backupOpen: function (o) { o = obj(o); return call('kr_backup_open', { o: { dir: o.dir ? str(o.dir) : undefined, own: !!o.own, path: o.path ? str(o.path) : undefined, name: str(o.name || '') } }); },
+    backupWrite: function (id, bytes) { return callRaw('kr_backup_write', bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0), { 'kr-id': str(id) }); },
+    backupCopy: function (id, head, p) {
+      var u = head instanceof Uint8Array ? head : new Uint8Array(0); var s = ''; for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+      return call('kr_backup_copy', { id: str(id), head: btoa(s), p: str(p) });
+    },
+    backupClose: function (id) { return call('kr_backup_close', { id: str(id) }); },
+    backupAbort: function (id) { return call('kr_backup_abort', { id: str(id) }); },
+    backupList: function (o) { o = obj(o); return call('kr_backup_list', { o: { dir: o.dir ? str(o.dir) : undefined, own: !!o.own } }); },
+    backupDelete: function (p) { return call('kr_backup_delete', { p: str(p) }); },
+    backupRead: function (p, offset, length) { return call('kr_backup_read', { p: str(p), offset: Number(offset) || 0, length: Number(length) || 0 }).then(toArrayBuffer); },
+    backupSavePick: function (name) { return call('kr_backup_save_pick', { name: str(name) }); },
+    backupOwnDir: function () { return call('kr_backup_own_dir'); },
   };
   if (boot.os && boot.os !== 'win32') EXTRA.printFile = function (b64, name) { return call('kr_print_file', { b64: str(b64), name: str(name || 'document.pdf') }); };
   Object.keys(EXTRA).forEach(function (k) { api[k] = EXTRA[k]; });

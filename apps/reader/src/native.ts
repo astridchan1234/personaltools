@@ -91,7 +91,8 @@ export async function openIncoming(file: File): Promise<void> {
     if (head.includes('KurokawaReader')) { await restoreFromFile(file); return; }
   }
   if (/\.zip$/i.test(file.name) || file.type === 'application/zip') {
-    try { const JSZip = (await import('jszip')).default; const z = await JSZip.loadAsync(file); if (z.file('kurokawa-backup.json')) { await restoreFromFile(file); return; } } catch { /* not a backup */ }
+    // (Its directory read from the end of the file, nothing else: a large backup is not loaded whole to be told.)
+    try { const { isBackupZip } = await import('./backupzip'); if (await isBackupZip(file)) { await restoreFromFile(file); return; } } catch { /* not a backup */ }
   }
   if (/\.zip$/i.test(file.name) || file.type === 'application/zip') {
     const fonts = await fontsInZip(file).catch(() => [] as File[]);

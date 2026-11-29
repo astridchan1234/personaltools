@@ -351,12 +351,14 @@ export function settingsView(): HTMLElement {
     try { const { restoreBackup } = await import('../backup'); const n = await restoreBackup(f, (title) => { bkStatus.textContent = title; }); bkStatus.textContent = t('restored', { n }); toast(t('restored', { n })); }
     catch (err) { bkStatus.textContent = `${t('restoreFailed')} — ${String((err as Error).message ?? err)}`; }
   });
-  body.append(h('section', { class: 'card' }, h('h3', null, t('backup')), h('p', null, t('backupBody')),
-    h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-      h('button', { class: 'btn tonal small', onclick: async () => { const { backupNotes } = await import('../backup'); await backupNotes(); } }, icon('download'), t('backupNotes')),
-      h('button', { class: 'btn small', onclick: async (e: Event) => { const b = e.currentTarget as HTMLButtonElement; b.disabled = true; try { const { backupFull } = await import('../backup'); await backupFull((d, n) => { bkStatus.textContent = `${d}/${n}`; }); bkStatus.textContent = ''; } finally { b.disabled = false; } } }, icon('books'), t('backupFull')),
-      h('button', { class: 'btn small outlined', onclick: () => void import('../ui/restoresheet').then((m) => m.restoreSheet()) }, icon('import'), t('restore')), restoreInput),
-    bkStatus, autoBackupRow()));
+  {
+    // (The folder, what to back up and where it goes, the folder's backups: ui/backupui.ts.)
+    const restoreBtn = h('button', { class: 'btn outlined bk-restore-btn', onclick: () => void import('../ui/restoresheet').then((m) => m.restoreSheet()) }, icon('import'), t('restore'));
+    const auto = autoBackupRow();
+    const card = h('section', { class: 'card bk-card' }, h('h3', null, t('backup')), h('p', null, t('backupBody')), restoreInput, bkStatus, auto);
+    body.append(card);
+    void import('../ui/backupui').then(async (m) => { const r = await m.backupRows(restoreBtn); card.insertBefore(r.rows, bkStatus); auto.append(r.auto); });
+  }
   // (Stage R6a, the Rust build only — where the shell reads a hand-over: the library from the previous version.)
   if ((window as unknown as { kurokawaHandover?: { find?: unknown } }).kurokawaHandover?.find) {
     const bkCard = body.lastElementChild;

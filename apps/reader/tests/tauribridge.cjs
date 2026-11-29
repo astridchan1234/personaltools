@@ -44,7 +44,7 @@ let tCalls = []; let reply = () => null;
 function loadBridge(boot, win) {
   const window = win || { __TAURI__: { core: { invoke: (cmd, args) => { tCalls.push({ cmd, args }); return Promise.resolve().then(() => reply(cmd, args)); } } } };
   if (boot) window.__KR_BOOT__ = boot;
-  const ctx = vm.createContext({ window, Promise, Object, Array, String, Error, ArrayBuffer, Uint8Array, JSON, TextDecoder, atob, setTimeout, Number, isFinite, Math });
+  const ctx = vm.createContext({ window, Promise, Object, Array, String, Error, ArrayBuffer, Uint8Array, JSON, TextDecoder, atob, btoa, setTimeout, Number, isFinite, Math });
   vm.runInContext(BRIDGE, ctx, { filename: 'bridge.js' });
   return window;
 }
@@ -62,8 +62,8 @@ async function nodePart() {
   // Names: the preload's, less those left out until their stage (the page then takes its own way: see bridge.js),
   // and this shell's extras (EXTRA: scanFolder, cancelDownload, menuText, saveFiles; printFile on a Mac and Linux), which
   // Electron's has not.
-  assert.deepEqual([...extra], ['scanFolder', 'cancelDownload', 'menuText', 'saveFiles', 'printFile'], 'the bridge\'s extras');
-  assert.deepEqual([...loadBridge({ os: 'win32' }).__KR_BRIDGE_EXTRA__], ['scanFolder', 'cancelDownload', 'menuText', 'saveFiles'], 'no printFile on Windows (WebView2 prints a PDF in a frame)');
+  assert.deepEqual([...extra], ['scanFolder', 'cancelDownload', 'menuText', 'saveFiles', 'backupOpen', 'backupWrite', 'backupCopy', 'backupClose', 'backupAbort', 'backupList', 'backupDelete', 'backupRead', 'backupSavePick', 'backupOwnDir', 'printFile'], 'the bridge\'s extras');
+  assert.deepEqual([...loadBridge({ os: 'win32' }).__KR_BRIDGE_EXTRA__], ['scanFolder', 'cancelDownload', 'menuText', 'saveFiles', 'backupOpen', 'backupWrite', 'backupCopy', 'backupClose', 'backupAbort', 'backupList', 'backupDelete', 'backupRead', 'backupSavePick', 'backupOwnDir'], 'no printFile on Windows (WebView2 prints a PDF in a frame)');
   for (const k of extra) assert.ok(!(k in pre), `extra ${k} is a preload name`);
   const want = Object.keys(pre).filter((k) => !(k in leftOut));
   assert.deepEqual(Object.keys(kd).sort(), [...want, ...extra].sort(), 'bridge names ≠ preload names less the left-out ones, and the extras');
@@ -110,6 +110,16 @@ async function nodePart() {
     assert.equal(cmd, snake(ch), `${m}: ${ch} → ${cmd}`);
     assert.deepEqual(JSON.parse(JSON.stringify(Object.values(args))), JSON.parse(JSON.stringify(a)), `${m}: arguments`);
     sent[cmd] = Object.keys(args);
+  }
+  // The backups' extras (backupfiles.rs): their commands and arguments; the bytes raw, the backup's id in a header.
+  {
+    const raw = []; const bw = loadBridge({ os: 'linux' }, { __TAURI__: { core: { invoke: (cmd, args, o) => { raw.push({ cmd, args, o }); return Promise.resolve(cmd === 'kr_backup_read' ? new Uint8Array([7, 8]) : null); } } } }).kurokawaDesktop;
+    await bw.backupOpen({ own: true, name: 'KurokawaReader-full-backup-20261129-101500.zip' }); await bw.backupWrite('bk1', new Uint8Array([1, 2, 3])); await bw.backupCopy('bk1', new Uint8Array([80, 75]), '/x/b.epub');
+    await bw.backupClose('bk1'); await bw.backupAbort('bk2'); await bw.backupList({ dir: '/x' }); await bw.backupDelete('/x/a.zip'); const rr = await bw.backupRead('/x/a.zip', 5, 2); await bw.backupSavePick('a.zip'); await bw.backupOwnDir();
+    assert.deepEqual(raw.map((c) => c.cmd), ['kr_backup_open', 'kr_backup_write', 'kr_backup_copy', 'kr_backup_close', 'kr_backup_abort', 'kr_backup_list', 'kr_backup_delete', 'kr_backup_read', 'kr_backup_save_pick', 'kr_backup_own_dir']);
+    assert.ok(raw[1].args instanceof Uint8Array && raw[1].args.length === 3 && raw[1].o.headers['kr-id'] === 'bk1', 'backupWrite: the bytes raw, the id in a header');
+    assert.equal(raw[2].args.head, 'UEs='); assert.equal(raw[2].args.p, '/x/b.epub'); assert.equal(new Uint8Array(rr)[1], 8);
+    for (const c of raw) if (c.cmd !== 'kr_backup_write' && c.args) sent[c.cmd] = Object.keys(c.args);
   }
   // titleBar with nothing: { o: {} } (the state asked for).
   tCalls = []; await kd.titleBar(); assert.deepEqual(JSON.parse(JSON.stringify(tCalls[0].args)), { o: {} });
@@ -668,7 +678,7 @@ async function pagePart(ported) {
     await p.waitForSelector('.library-view');
     await p.waitForSelector('.nav-rail .rail-item');
     const shape = await p.evaluate(() => ({ leftOut: Object.keys(window.__KR_BRIDGE_LEFT_OUT__).length, fns: Object.keys(window.kurokawaDesktop).filter((k) => typeof window.kurokawaDesktop[k] === 'function').length, platform: window.kurokawaDesktop.platform, frameless: document.documentElement.classList.contains('frameless'), bar: !!document.querySelector('.win-titlebar') }));
-    assert.equal(shape.fns, 48 - shape.leftOut + 5, 'functions in the page (and the extras scanFolder, cancelDownload, menuText, saveFiles, printFile)'); assert.equal(shape.leftOut, 1, 'left out'); assert.equal(shape.platform, 'linux');
+    assert.equal(shape.fns, 48 - shape.leftOut + 15, 'functions in the page (and the extras scanFolder, cancelDownload, menuText, saveFiles, the ten backup ones, printFile)'); assert.equal(shape.leftOut, 1, 'left out'); assert.equal(shape.platform, 'linux');
     // (Stage R5: the library's Archives button — there now that the archives are.)
     assert.ok(await p.evaluate(() => { const b = [...document.querySelectorAll('.library-tools button, .library-view button')].find((x) => /Archives/.test(x.getAttribute('aria-label') || x.title || x.textContent)); return !!b && !b.hidden; }), 'the Archives button');
     const own = await p.evaluate(() => ({ winbar: document.documentElement.classList.contains('winbar'), bar: !!document.querySelector('.kr-winbar'), buttons: document.querySelectorAll('.kr-winbar .wb-btn').length }));

@@ -8,6 +8,7 @@
 mod appicon;
 // (archive.rs — std only — lives in the shared crate since Tools' stage P7: kurokawa_shell::archive.)
 mod archives;
+mod backupfiles;
 mod browser;
 // (browserlogic.rs — std only — lives in the shared crate since Tools' stage P7: kurokawa_shell::browserlogic.)
 mod commands;
@@ -116,6 +117,16 @@ fn main() {
             commands::kr_folder_read,
             commands::kr_folder_write,
             commands::kr_write_binary,
+            commands::kr_backup_open,
+            commands::kr_backup_write,
+            commands::kr_backup_copy,
+            commands::kr_backup_close,
+            commands::kr_backup_abort,
+            commands::kr_backup_list,
+            commands::kr_backup_delete,
+            commands::kr_backup_read,
+            commands::kr_backup_save_pick,
+            commands::kr_backup_own_dir,
             commands::kr_scan_device,
             commands::kr_scan_folder,
             commands::kr_folder_pick,

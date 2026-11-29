@@ -196,6 +196,7 @@ await fs.copyFile(path.join(root, 'native/android/KrTtsService.java'), path.join
 await fs.copyFile(path.join(root, 'native/android/KrBrowser.java'), path.join(pkgDir, 'KrBrowser.java'));
 await fs.copyFile(path.join(root, 'native/android/KrPrint.java'), path.join(pkgDir, 'KrPrint.java'));
 await fs.copyFile(path.join(root, 'native/android/KrDownloader.java'), path.join(pkgDir, 'KrDownloader.java'));
+await fs.copyFile(path.join(root, 'native/android/KrBackupSink.java'), path.join(pkgDir, 'KrBackupSink.java'));
 // The archive engine is the Tools app's (one engine, both apps — HatchZip's ways in one place): its source taken
 // from there and renamed into this package at build time; native/android/KrArchive.java is the fallback when the
 // Tools tree is absent (a checkout of this app alone).

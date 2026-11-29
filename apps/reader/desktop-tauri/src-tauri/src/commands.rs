@@ -10,7 +10,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use kurokawa_shell::{files, net, shell};
 
-use crate::{download, scan};
+use crate::{backupfiles, download, scan};
 
 /* ---------- files ---------- */
 
@@ -45,6 +45,97 @@ pub async fn kr_write_binary(p: String, b64: String, append: bool) -> Result<boo
     let bytes = kurokawa_shell::util::b64_decode(&b64);
     files::write_bytes(&p, &bytes, append).map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+/* ---------- backups as a stream (backupfiles.rs; the page's src/backupplace.ts) ---------- */
+
+/// The app's own backups folder (beside its data), made when missing.
+fn own_backups(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let d = app.path().app_data_dir().map_err(|e| e.to_string())?.join("Backups");
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    Ok(d)
+}
+
+/// kr:backup-open({ dir? | own? | path?, name }): a backup opened to be written → its id. `path`: the save dialog's
+/// choice (written over when whole); else a free name in `dir` or the app's own folder.
+#[tauri::command]
+pub async fn kr_backup_open(app: AppHandle, o: Value) -> Result<String, String> {
+    let name = o.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if let Some(p) = o.get("path").and_then(|v| v.as_str()) {
+        let p = std::path::PathBuf::from(p);
+        let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+        let fname = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name);
+        return backupfiles::sinks().open(&dir, &fname, Some(&p));
+    }
+    let dir = match o.get("dir").and_then(|v| v.as_str()) { Some(d) if !d.is_empty() => std::path::PathBuf::from(d), _ => own_backups(&app)? };
+    backupfiles::sinks().open(&dir, &name, None)
+}
+
+/// kr:backup-write: the next bytes, raw (the IPC's body, no base64); the backup's id in the «kr-id» header → bytes so far.
+#[tauri::command]
+pub async fn kr_backup_write(request: tauri::ipc::Request<'_>) -> Result<u64, String> {
+    let id = request.headers().get("kr-id").and_then(|v| v.to_str().ok()).ok_or_else(|| "no backup id".to_string())?.to_string();
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => backupfiles::sinks().write(&id, bytes),
+        _ => Err("raw bytes expected".into()),
+    }
+}
+
+/// kr:backup-copy(id, head (base64: an entry's header, small), p): a linked book copied after its header →
+/// { copied, size, crc }; { copied: false } (nothing written) when the file cannot be opened.
+#[tauri::command]
+pub async fn kr_backup_copy(id: String, head: String, p: String) -> Result<Value, String> {
+    let head = kurokawa_shell::util::b64_decode(&head);
+    let got = tauri::async_runtime::spawn_blocking(move || backupfiles::sinks().copy(&id, &head, std::path::Path::new(&p))).await.map_err(|e| e.to_string())??;
+    Ok(match got { Some((size, crc)) => json!({ "copied": true, "size": size, "crc": crc }), None => json!({ "copied": false }) })
+}
+
+/// kr:backup-close(id): made whole and kept → { path, name, size }.
+#[tauri::command]
+pub async fn kr_backup_close(id: String) -> Result<Value, String> {
+    let (p, size) = tauri::async_runtime::spawn_blocking(move || backupfiles::sinks().close(&id)).await.map_err(|e| e.to_string())??;
+    Ok(json!({ "path": shell::lossy(&p), "name": p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), "size": size }))
+}
+
+/// kr:backup-abort(id): stopped, what was written deleted.
+#[tauri::command]
+pub async fn kr_backup_abort(id: String) -> Result<bool, String> {
+    Ok(backupfiles::sinks().abort(&id))
+}
+
+/// kr:backup-list({ dir? | own? }): the backups there → [{ path, name, size, modified }].
+#[tauri::command]
+pub async fn kr_backup_list(app: AppHandle, o: Value) -> Result<Value, String> {
+    let dir = match o.get("dir").and_then(|v| v.as_str()) { Some(d) if !d.is_empty() => std::path::PathBuf::from(d), _ => own_backups(&app)? };
+    Ok(Value::Array(backupfiles::list(&dir).into_iter().map(|(p, name, size, modified)| json!({ "path": shell::lossy(&p), "name": name, "size": size, "modified": modified })).collect()))
+}
+
+/// kr:backup-delete(p): a backup deleted (only a file with a backup's name).
+#[tauri::command]
+pub async fn kr_backup_delete(p: String) -> Result<bool, String> {
+    Ok(backupfiles::delete(std::path::Path::new(&p)))
+}
+
+/// kr:backup-read(p, offset, length): a range of a backup, raw (8 MB at most).
+#[tauri::command]
+pub async fn kr_backup_read(p: String, offset: u64, length: u64) -> Result<tauri::ipc::Response, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || backupfiles::read_range(std::path::Path::new(&p), offset, length)).await.map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// kr:backup-save-pick(name): the save dialog (in Documents) → the path chosen, null when cancelled.
+#[tauri::command]
+pub async fn kr_backup_save_pick(app: AppHandle, name: String) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let mut d = app.dialog().file().set_file_name(name);
+    if let Ok(docs) = app.path().document_dir() { d = d.set_directory(docs); }
+    match d.blocking_save_file() { Some(fp) => Ok(Some(shell::lossy(&fp.into_path().map_err(|e| e.to_string())?))), None => Ok(None) }
+}
+
+/// kr:backup-own-dir: the app's own backups folder's path.
+#[tauri::command]
+pub async fn kr_backup_own_dir(app: AppHandle) -> Result<String, String> {
+    Ok(shell::lossy(&own_backups(&app)?))
 }
 
 /// kr:scan-device: the whole-computer scan for files with these extensions (scan.rs).

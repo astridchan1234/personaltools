@@ -1071,6 +1071,170 @@ public class KurokawaPlugin extends Plugin {
         } catch (Exception e) { call.reject("write failed: " + e.getMessage(), e); }
     }
 
+    /* ---------- Backups (src/backupplace.ts): written as a stream where the reader chose, listed, read by ranges ---------- */
+
+    /** The backups being written, by id (KrBackupSink). */
+    private final java.util.Map<String, KrBackupSink> backups = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, String[]> backupEnds = new java.util.concurrent.ConcurrentHashMap<>();   // id → { uri, name, path }
+    private final java.util.concurrent.atomic.AtomicLong backupSeq = new java.util.concurrent.atomic.AtomicLong();
+
+    /** The app's own backups folder (Android/data/<app>/files/Backups: the user's file manager can reach it; gone with the app). */
+    private File ownBackups() { File base = getContext().getExternalFilesDir(null); if (base == null) base = getContext().getFilesDir(); File d = new File(base, "Backups"); d.mkdirs(); return d; }
+
+    /**
+     * Opens a backup to write: { tree } a document made in the folder the reader picked; { own } a file of the app's own
+     * folder (written as «.name.part», renamed when whole); { cache } a file in the cache for the share sheet; { uri } a
+     * document the reader picked with «Save as…». → { id }. Nothing is ever written over.
+     */
+    @PluginMethod
+    public void backupOpen(PluginCall call) {
+        final String name = call.getString("name", ""); final String mime = call.getString("mime", "application/octet-stream");
+        if (!KrBackupSink.nameOk(name)) { call.reject("bad name"); return; }
+        try {
+            KrBackupSink sink; String[] end;
+            String uriStr = call.getString("uri", null), treeStr = call.getString("tree", null);
+            if (Boolean.TRUE.equals(call.getBoolean("own", false)) || Boolean.TRUE.equals(call.getBoolean("cache", false))) {
+                File dir = Boolean.TRUE.equals(call.getBoolean("cache", false)) ? new File(getContext().getCacheDir(), "kr-share/bk-" + System.currentTimeMillis()) : ownBackups(); dir.mkdirs();
+                File done = KrBackupSink.freeFile(dir, name), part = KrBackupSink.partOf(done);
+                sink = new KrBackupSink(new java.io.BufferedOutputStream(new FileOutputStream(part), 1 << 20), KrBackupSink.fileFinish(part, done));
+                end = new String[] { Uri.fromFile(done).toString(), done.getName(), "file://" + done.getAbsolutePath() };
+            } else {
+                final Uri doc;
+                if (uriStr != null) doc = Uri.parse(uriStr);
+                else {
+                    Uri tree = Uri.parse(treeStr == null ? "" : treeStr);
+                    Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+                    doc = DocumentsContract.createDocument(getContext().getContentResolver(), parent, mime, name);
+                    if (doc == null) { call.reject("cannot create"); return; }
+                }
+                OutputStream os = getContext().getContentResolver().openOutputStream(doc, "wt");
+                if (os == null) { call.reject("cannot write"); return; }
+                // (Stopped: the document made for it deleted — a picked one too, as the reader chose it for this backup.)
+                sink = new KrBackupSink(new java.io.BufferedOutputStream(os, 1 << 20), new KrBackupSink.Finish() {
+                    public void commit() { }
+                    public void discard() { try { DocumentsContract.deleteDocument(getContext().getContentResolver(), doc); } catch (Exception ignored) { } }
+                });
+                end = new String[] { doc.toString(), displayName(doc), null };
+            }
+            String id = "bk" + backupSeq.incrementAndGet();
+            backups.put(id, sink); backupEnds.put(id, end);
+            JSObject r = new JSObject(); r.put("id", id); call.resolve(r);
+        } catch (Exception e) { call.reject("backup open failed: " + e.getMessage(), e); }
+    }
+
+    /** The next bytes of a backup (base64, a few megabytes at most: the page waits for each). */
+    @PluginMethod
+    public void backupWrite(PluginCall call) {
+        KrBackupSink s = backups.get(call.getString("id", ""));
+        if (s == null) { call.reject("no such backup"); return; }
+        try { s.write(Base64.decode(call.getString("data", ""), Base64.DEFAULT)); call.resolve(); }
+        catch (Exception e) { call.reject("backup write failed: " + e.getMessage(), e); }
+    }
+
+    /** A book the phone keeps as a file, copied into the backup after its entry's header (`head`, base64): → { copied,
+     *  size, crc }. A file that cannot be opened: { copied: false }, and nothing was written. */
+    @PluginMethod
+    public void backupCopy(PluginCall call) {
+        final KrBackupSink s = backups.get(call.getString("id", ""));
+        if (s == null) { call.reject("no such backup"); return; }
+        final String uriStr = call.getString("uri", ""); final byte[] head = Base64.decode(call.getString("head", ""), Base64.DEFAULT);
+        new Thread(() -> {
+            InputStream in = null;
+            try { Uri u = Uri.parse(uriStr); in = "file".equals(u.getScheme()) ? new java.io.FileInputStream(u.getPath()) : getContext().getContentResolver().openInputStream(u); } catch (Exception ignored) { }
+            if (in == null) { JSObject r = new JSObject(); r.put("copied", false); call.resolve(r); return; }
+            try (InputStream src = in) {
+                long[] got = s.copy(head, src);
+                JSObject r = new JSObject(); r.put("copied", true); r.put("size", got[0]); r.put("crc", got[1]); call.resolve(r);
+            } catch (Exception e) { call.reject("backup copy failed: " + e.getMessage(), e); }
+        }).start();
+    }
+
+    /** The backup closed and kept: → { uri, name, size, path }. */
+    @PluginMethod
+    public void backupClose(PluginCall call) {
+        final String id = call.getString("id", ""); final KrBackupSink s = backups.remove(id); final String[] end = backupEnds.remove(id);
+        if (s == null || end == null) { call.reject("no such backup"); return; }
+        new Thread(() -> {
+            try {
+                s.close();
+                JSObject r = new JSObject(); r.put("uri", end[0]); r.put("name", end[1]); r.put("size", s.written()); if (end[2] != null) r.put("path", end[2]); call.resolve(r);
+            } catch (Exception e) { call.reject("backup close failed: " + e.getMessage(), e); }
+        }).start();
+    }
+
+    /** The backup stopped: what was written taken away. */
+    @PluginMethod
+    public void backupAbort(PluginCall call) {
+        String id = call.getString("id", ""); KrBackupSink s = backups.remove(id); backupEnds.remove(id);
+        if (s != null) s.abort();
+        call.resolve();
+    }
+
+    /** The backups in the folder the reader picked ({ tree }) or the app's own ({ own }): → { files: [{ uri, name, size, modified }] }. */
+    @PluginMethod
+    public void backupList(PluginCall call) {
+        JSArray out = new JSArray();
+        try {
+            String treeStr = call.getString("tree", null);
+            if (treeStr == null) {
+                File[] kids = ownBackups().listFiles();
+                if (kids != null) for (File f : kids) if (f.isFile() && KrBackupSink.isBackupName(f.getName())) { JSObject o = new JSObject(); o.put("uri", Uri.fromFile(f).toString()); o.put("name", f.getName()); o.put("size", f.length()); o.put("modified", f.lastModified()); out.put(o); }
+            } else {
+                Uri tree = Uri.parse(treeStr);
+                Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+                try (Cursor c = getContext().getContentResolver().query(children, new String[]{ DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED }, null, null, null)) {
+                    if (c != null) while (c.moveToNext()) {
+                        String nm = c.getString(1); if (!KrBackupSink.isBackupName(nm)) continue;
+                        JSObject o = new JSObject(); o.put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)).toString()); o.put("name", nm); o.put("size", c.isNull(2) ? 0 : c.getLong(2)); o.put("modified", c.isNull(3) ? 0 : c.getLong(3)); out.put(o);
+                    }
+                }
+            }
+        } catch (Exception e) { call.reject("backup list failed: " + e.getMessage(), e); return; }
+        JSObject r = new JSObject(); r.put("files", out); call.resolve(r);
+    }
+
+    /** A backup in the folder deleted (only a file with a backup's name, only in the app's own folder or a picked one). */
+    @PluginMethod
+    public void backupDelete(PluginCall call) {
+        Uri u = Uri.parse(call.getString("uri", "")); boolean ok = false;
+        try {
+            if ("file".equals(u.getScheme())) { File f = new File(u.getPath()); ok = KrBackupSink.isBackupName(f.getName()) && f.getParentFile() != null && f.getParentFile().getCanonicalPath().equals(ownBackups().getCanonicalPath()) && f.delete(); }
+            else if (KrBackupSink.isBackupName(displayName(u))) ok = DocumentsContract.deleteDocument(getContext().getContentResolver(), u);
+        } catch (Exception ignored) { }
+        JSObject r = new JSObject(); r.put("deleted", ok); call.resolve(r);
+    }
+
+    /** `length` bytes (8 MB at most) of a backup at `offset`, as base64: a ZIP's directory, then each book, never the whole file. */
+    @PluginMethod
+    public void backupRead(PluginCall call) {
+        final Uri u = Uri.parse(call.getString("uri", "")); final long offset = call.getLong("offset", 0L); final int length = Math.max(0, Math.min(8 << 20, call.getInt("length", 0)));
+        new Thread(() -> {
+            try (ParcelFileDescriptor pfd = "file".equals(u.getScheme()) ? ParcelFileDescriptor.open(new File(u.getPath()), ParcelFileDescriptor.MODE_READ_ONLY) : getContext().getContentResolver().openFileDescriptor(u, "r");
+                 java.io.FileInputStream in = new java.io.FileInputStream(pfd.getFileDescriptor())) {
+                JSObject r = new JSObject(); r.put("data", Base64.encodeToString(KrBackupSink.readRange(in, offset, length), Base64.NO_WRAP)); call.resolve(r);
+            } catch (Exception e) { call.reject("backup read failed: " + e.getMessage(), e); }
+        }).start();
+    }
+
+    /** «Save as…»: the system's dialog to make a document where the reader wants it → { uri, name }. */
+    @PluginMethod
+    public void backupCreate(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(call.getString("mime", "application/octet-stream"));
+        intent.putExtra(Intent.EXTRA_TITLE, call.getString("name", "backup"));
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        startActivityForResult(call, intent, "backupCreated");
+    }
+
+    @ActivityCallback
+    private void backupCreated(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) { call.reject("cancelled"); return; }
+        Uri u = result.getData().getData();
+        JSObject r = new JSObject(); r.put("uri", u.toString()); r.put("name", displayName(u)); call.resolve(r);
+    }
+
     /* ---------- PDF → Word «In a folder»: a document and its fonts written into folders the reader picked ---------- */
 
     /** A file name every file system takes: one path component, no separators or reserved characters. */

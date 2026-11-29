@@ -2766,3 +2766,43 @@ html.pc .hl-sheet .sheet-actions { padding-inline: 28px; }
 
 /* The finished line of a conversion: the document, its fonts, what was already there — one part a line. */
 .conv-said { white-space: pre-line; }
+
+/* Backups (src/ui/backupui.ts): the folder, the three ways (equal widths), the folder's list, the floating progress card */
+.bk-rows { display: flex; flex-direction: column; gap: 14px; }
+.bk-eq { display: grid; gap: 8px; }
+.bk-eq.n1 { grid-template-columns: 1fr; }
+.bk-eq.n2 { grid-template-columns: 1fr 1fr; }
+.bk-eq.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bk-eq .btn { min-width: 0; height: auto; min-height: 44px; padding: 8px 14px; white-space: normal; line-height: 1.25; text-align: center; border-radius: var(--sh-lg); }
+/* (A phone: the three ways one under another, each the full width — three side by side wrap into tall pills.) */
+@media (max-width: 600px) { .bk-eq.n3 { grid-template-columns: 1fr; } .bk-eq.n3 .btn { justify-content: flex-start; } }
+.bk-eq .btn svg { flex: 0 0 auto; }
+.bk-value { display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--md-on-surface); min-width: 0; }
+.bk-value span { overflow-wrap: anywhere; }
+.bk-value svg { width: 20px; height: 20px; flex: 0 0 auto; fill: none; stroke: var(--md-primary); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.bk-status:empty { display: none; }
+.bk-restore { display: flex; }
+.bk-restore.phone .btn { flex: 1; }
+.bk-list { display: flex; flex-direction: column; gap: 8px; }
+.bk-list-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.bk-list-head .label { font-size: 13px; color: var(--md-on-surface-dim); font-weight: 500; }
+.bk-file { display: grid; grid-template-columns: auto minmax(0, 1fr) 232px; gap: 12px; align-items: center; padding: 10px 12px; border-radius: var(--sh-lg); background: var(--md-surface-container); }
+.bk-file > svg { width: 22px; height: 22px; fill: none; stroke: var(--md-on-surface-variant); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.bk-file-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bk-file-text b { font-weight: 600; font-size: 14.5px; }
+.bk-when { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.bk-file-acts .btn { min-height: 40px; padding: 6px 10px; font-size: 13px; }
+@media (max-width: 600px) { .bk-file { grid-template-columns: auto minmax(0, 1fr); } .bk-file-acts { grid-column: 1 / -1; } }
+.bk-auto { display: flex; flex-direction: column; gap: 4px; }
+.bk-auto .tr-opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; cursor: pointer; }
+.bk-auto .tr-opt .label { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; font-size: 14px; color: var(--md-on-surface); }
+.bk-auto .tr-opt .hint { font-size: 12.5px; color: var(--md-on-surface-variant); }
+.bk-progress { position: fixed; inset-inline: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); max-width: 520px; margin-inline: auto; z-index: 60; background: var(--md-surface-container-high); color: var(--md-on-surface); border-radius: var(--sh-xl); box-shadow: var(--el-3); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.bk-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.bk-head b { font-size: 15px; }
+.bk-cancel { height: 40px; padding: 0 16px; }
+.bk-bar { height: 6px; border-radius: 3px; background: var(--md-surface-container-highest); overflow: hidden; }
+.bk-bar i { display: block; height: 100%; width: 0; background: var(--md-primary); border-radius: 3px; transition: width .2s linear; }
+.bk-line { font-size: 13px; color: var(--md-on-surface-variant); font-variant-numeric: tabular-nums; }
+.bk-name { font-size: 12px; color: var(--md-on-surface-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bk-name:empty { display: none; }
