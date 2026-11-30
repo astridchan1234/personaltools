@@ -488,7 +488,6 @@ jobs:
             cat "$APP/docs/notes/v$V.md"   # (there is no fallback text: the version job has already refused a missing or empty file)
             # (The computer build is optional on macOS only: without it the previous release's disk image stays the Mac download, and
             # a Mac copy keeps updating from there — it takes the newest release that has one.)
-            if [ ! -d artifacts/rust-macOS ]; then echo; echo "_macOS: the new build did not come this time (no macOS runner came); the previous release's disk image stays the Mac download._"; fi
             # (A Rust build that fell back to the plain one — without librqbit — says so.)
             for f in artifacts/note-rust-*/*.md; do [ -f "$f" ] && { echo; cat "$f"; }; done
             # (No deno pack this time — «The deno pack» refused or could not fetch deno's files: the notes' «Get deno» does not hold.)
@@ -503,12 +502,9 @@ jobs:
             echo "| Android (any, larger) | \`*-universal.apk\` |"
             echo "| Android, a11y variant | \`*-a11y.apk\` — the same app with the screen translator's accessibility service (reads the screen's exact text); Google Play Protect may ask you to allow it. The ordinary APKs read the screen as a picture and install without a question |"
             echo "| Windows | \`*-windows-x64.exe\` — the installer (a few seconds, no administrator rights). The classic installer is \`*-windows-x64-setup.exe\`; the portable build is \`*-windows-x64-portable.zip\` |"
-            echo "| macOS | \`*-macos-universal.DMG\` (unsigned: right-click → Open the first time; torrents need \`brew install aria2\`) |"
-            echo "| Linux | \`*-linux-x64.appimage\` (chmod +x, then run), or \`*-linux-x64.deb\` |"
             echo "| Android packs | \`KurokawaTools-pack-*.zip\` — Python and ffmpeg, downloaded by the app itself when an add-on needs them; nothing to install by hand |"
             echo "| Computer packs | \`KurokawaTools-pack-*.gz\` — ffmpeg, and deno when the release has it (what YouTube's formats need in the video tools), downloaded by the computer app itself when needed and checked; nothing to install by hand |"
             if ls artifacts/packs-gif-*/KurokawaTools-pack-gif-* > /dev/null 2>&1; then echo "| High-quality GIF add-on | \`KurokawaTools-pack-gif-*\` — [gifski](https://github.com/ImageOptim/gifski) (AGPL-3.0-or-later), a separate program the app runs for GIFs when the add-on is installed; built unchanged from its source — \`KurokawaTools-pack-gif-SOURCE.txt\` names the tag and commit, \`KurokawaTools-pack-gif-LICENSE.txt\` is its licence |"; fi
-            echo "| Web | \`KurokawaTools-web.zip\` — or https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/tools/ (downloads through the browser; torrents through a remote aria2) |"
             echo
             echo "_\`*-SHA256SUMS.txt\` holds every file's SHA-256, which the computer app's updater checks before it installs anything. The files named \`*-win-x64.exe\`, \`*-mac-universal.dmg\` and \`*-linux-x86_64.AppImage\` are the last copy of the program this app replaced, repeated in every release only so that an older copy can update itself to the new app: they are not downloads to choose._"
           } > notes.md
@@ -546,7 +542,7 @@ jobs:
           need "KurokawaTools-$V-windows-x64-setup.exe"; need "KurokawaTools-$V-windows-x64-portable.zip"
           if [ "${BRIDGE:-1}" != 0 ]; then for n in $(node scripts/bridge-assets.mjs tools --names); do need "$n"; done; fi
           ls artifacts/packs-*/KurokawaTools-pack-ffmpeg-*.gz > /dev/null 2>&1 || { echo "::error::no computer ffmpeg pack"; missing=1; }
-          need "KurokawaTools-web.zip"; need "KurokawaTools-packs.json"
+          need "KurokawaTools-packs.json"
           # (The scene engine, when this checkout has it: inside the web package, which the site and the apps serve.)
           if [ -d apps/tools/core/kt-scene ]; then unzip -l artifacts/web/KurokawaTools-web.zip | grep -q ' scene/ktscene.wasm$' || { echo "::error::the web package has no scene/ktscene.wasm"; missing=1; }; fi
           [ -s "KurokawaTools-$V-SHA256SUMS.txt" ] || { echo "::error::no checksums file"; missing=1; }
@@ -560,7 +556,6 @@ jobs:
           prerelease: true
           make_latest: false
           files: |
-            artifacts/web/*
             artifacts/android/*
             artifacts/packs-*/*
             artifacts/bridge/*

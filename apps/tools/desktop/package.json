@@ -6,7 +6,7 @@
   "author": "Kurokawa",
   "license": "GPL-3.0-or-later",
   "kurokawa": {
-    "repo": "kawafurina/Kurokawapersonalstuff"
+    "repo": "astridchan1234/personaltools"
   },
   "scripts": {
     "prepare:aria2": "node fetch-aria2.mjs"

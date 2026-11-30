@@ -324,9 +324,6 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v4
         with: { path: artifacts }
-      - name: Note a missing IPA
-        if: ${{ needs.ios.result != 'success' }}
-        run: echo "IOS_NOTE=- _The iOS build did not run this time (no macOS runner came); the previous release's IPA still works, and the next release will carry a new one._" >> $GITHUB_ENV
       - name: Release notes
         run: |
           [ -s "$APP/docs/notes/v${{ needs.version.outputs.v }}.md" ] || { echo "::error::$APP/docs/notes/v${{ needs.version.outputs.v }}.md is missing or empty"; exit 1; }
@@ -341,10 +338,8 @@ jobs:
             echo "## What's new"
             # (The notes written for this version, docs/notes/v<version>.md: the version job has already refused a missing or empty file, and there is no fallback text — the commit subjects above are only kept for the log.)
             cat "$APP/docs/notes/v${{ needs.version.outputs.v }}.md"
-            if [ -n "$IOS_NOTE" ]; then echo "$IOS_NOTE"; fi
             # (The computer build is optional on macOS only: without it the previous release's disk image stays the Mac download, and
             # a Mac copy keeps updating from there — it takes the newest release that has one.)
-            if [ ! -d artifacts/rust-macOS ]; then echo "- _macOS: the new build did not come this time (no macOS runner came); the previous release's disk image stays the Mac download._"; fi
             echo
             echo "## Files"
             echo
@@ -355,10 +350,6 @@ jobs:
             echo "| Android (emulators / x86 tablets) | \`*-x86_64.apk\` |"
             echo "| Android (any, larger) | \`*-universal.apk\` |"
             echo "| Windows | \`*-windows-x64.exe\` — the installer (a few seconds, no administrator rights). The classic installer is \`*-windows-x64-setup.exe\`; the portable build is \`*-windows-x64-portable.zip\` |"
-            echo "| macOS | \`*-macos-universal.DMG\` (unsigned: right-click → Open the first time) |"
-            echo "| Linux | \`*-linux-x64.appimage\` (chmod +x, then run), or \`*-linux-x64.deb\` |"
-            echo "| iOS | \`*-ios-unsigned.ipa\` — AltStore / SideStore source: \`https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/altstore.json\` · TrollStore · or install the web app from https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/ |"
-            echo "| Web (self-host) | \`KurokawaReader-web.zip\` — or use the hosted app above |"
             echo
             echo "_\`*-SHA256SUMS.txt\` holds every file's SHA-256, which the app's updater checks before it installs anything. The files named \`*-win-x64*.exe\`, \`*-mac-universal.dmg\`, \`*-linux-x86_64.AppImage\`, \`latest*.yml\` and \`*.blockmap\` are the last copy of the program this app replaced, repeated in every release only so that an older copy can update itself to the new app: they are not downloads to choose._"
             echo
@@ -405,7 +396,7 @@ jobs:
           V=${{ needs.version.outputs.v }}; missing=0
           need() { if ! ls artifacts/*/"$1" > /dev/null 2>&1; then echo "::error::missing from the release: $1"; missing=1; fi; }
           for abi in arm64-v8a armeabi-v7a x86_64 universal; do need "KurokawaReader-$V-$abi.apk"; done
-          need "KurokawaReader-$V-windows-x64-setup.exe"; need "KurokawaReader-$V-windows-x64-portable.zip"; need "KurokawaReader-web.zip"
+          need "KurokawaReader-$V-windows-x64-setup.exe"; need "KurokawaReader-$V-windows-x64-portable.zip"
           if [ "${BRIDGE:-1}" != 0 ]; then for n in $(node scripts/bridge-assets.mjs reader --names) latest.yml latest-linux.yml; do need "$n"; done; fi
           [ -s "KurokawaReader-$V-SHA256SUMS.txt" ] || { echo "::error::no checksums file"; missing=1; }
           exit $missing
@@ -417,9 +408,7 @@ jobs:
           body_path: notes.md
           make_latest: true
           files: |
-            artifacts/web/*
             artifacts/android/*
-            artifacts/ios/*
             artifacts/bridge/*
             KurokawaReader-*-SHA256SUMS.txt
       # (The Rust build's files, uploaded after the others. Their names already keep every old Electron copy's updater off
